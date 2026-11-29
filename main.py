@@ -8,6 +8,8 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+from aiohttp import web
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -45,7 +47,6 @@ class AdminStates(StatesGroup):
     
     waiting_for_admin_reply = State()
     
-    # Для управления отзывами
     waiting_for_review_text = State()
     waiting_for_review_rating = State()
 
@@ -112,7 +113,7 @@ def get_admin_products_menu():
     return kb
 
 def get_rating_menu():
-    kb = InlineKeyboardMarkup(inline_keyboard=[
+    return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⭐️ 1", callback_data="set_rating:1"),
          InlineKeyboardButton(text="⭐️ 2", callback_data="set_rating:2"),
          InlineKeyboardButton(text="⭐️ 3", callback_data="set_rating:3"),
@@ -120,7 +121,6 @@ def get_rating_menu():
          InlineKeyboardButton(text="⭐️ 5", callback_data="set_rating:5")],
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_reviews")]
     ])
-    return kb
 
 def get_admin_reviews_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -405,8 +405,7 @@ async def admin_clear_reviews(call: CallbackQuery):
     save_settings(settings)
     await call.message.edit_text("✅ Все отзывы очищены!", reply_markup=main_menu(ADMIN_ID))
 
-# --- ОСТАЛЬНЫЕ ФУНКЦИИ АДМИНА (ТОВАРЫ, РЕКВИЗИТЫ, ЛОКАЦИЯ, ПРИВЕТСТВИЕ) ---
-
+# --- ОСТАЛЬНЫЕ ФУНКЦИИ АДМИНА ---
 @dp.callback_query(F.data == "admin_payments")
 async def admin_payments(call: CallbackQuery):
     await call.message.edit_text("💳 **Выберите реквизиты для изменения:**", reply_markup=get_admin_payment_menu())
@@ -578,8 +577,18 @@ async def save_welcome(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("✅ Приветствие обновлено!", reply_markup=main_menu(ADMIN_ID))
 
-# --- ЗАПУСК ---
-async def main():
+# === БЛОК ЗАПУСКА ДЛЯ RENDER (WEBHOOK) ===
+
+async def on_startup(bot: Bot):
+    webhook_url = os.getenv("WEBHOOK_URL")
+    if webhook_url:
+        await bot.set_webhook(f"{webhook_url}/webhook")
+        print(f"Webhook set to {webhook_url}/webhook")
+    else:
+        print("WEBHOOK_URL не задан!")
+
+def main():
+    # Проверка наличия settings.json
     if not os.path.exists(SETTINGS_FILE):
         save_settings({
             "welcome_text": "👋 Привет!",
@@ -594,7 +603,19 @@ async def main():
                 "crypto_bep20": "0xXXX..."
             }
         })
-    await dp.start_polling(bot)
+
+    app = web.Application()
+    dp.startup.register(on_startup)
+    
+    webhook_requests_handler = SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+    )
+    webhook_requests_handler.register(app, path="/webhook")
+    setup_application(app, dp, bot=bot)
+
+    port = int(os.getenv("PORT", 8080))
+    web.run_app(app, host="0.0.0.0", port=port)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
