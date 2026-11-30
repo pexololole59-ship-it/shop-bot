@@ -31,7 +31,6 @@ def save_settings(settings):
 # --- СОСТОЯНИЯ ---
 class AdminStates(StatesGroup):
     waiting_for_welcome = State()
-    waiting_for_location = State()
     waiting_for_card = State()
     waiting_for_btc = State()
     waiting_for_trc20 = State()
@@ -40,13 +39,22 @@ class AdminStates(StatesGroup):
     waiting_for_new_product_name = State()
     waiting_for_new_product_price = State()
     waiting_for_new_product_crypto_price = State()
+    waiting_for_new_product_desc = State()
+    waiting_for_new_product_pay_desc = State()
+    waiting_for_new_product_crypto_desc = State()
     
     waiting_for_edit_product_name = State()
     waiting_for_edit_product_price = State()
     waiting_for_edit_product_crypto_price = State()
+    waiting_for_edit_product_desc = State()
+    waiting_for_edit_product_pay_desc = State()
+    waiting_for_edit_product_crypto_desc = State()
+    
+    waiting_for_new_district = State()
+    waiting_for_mass_assign_text = State()
+    waiting_for_mass_assign_type = State()
     
     waiting_for_admin_reply = State()
-    
     waiting_for_review_text = State()
     waiting_for_review_rating = State()
 
@@ -76,19 +84,32 @@ def get_products_menu():
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="menu")])
     return kb
 
-def get_payment_methods_menu(product_id):
+def get_districts_menu(product_id):
+    settings = load_settings()
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    row = []
+    for i, d in enumerate(settings.get("districts", [])):
+        row.append(InlineKeyboardButton(text=d, callback_data=f"set_district:{product_id}:{i}"))
+        if len(row) == 2:
+            kb.inline_keyboard.append(row)
+            row = []
+    if row: kb.inline_keyboard.append(row)
+    kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="buy")])
+    return kb
+
+def get_payment_methods_menu(product_id, district):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💳 Оплата картой", callback_data=f"confirm_pay:card:{product_id}")],
-        [InlineKeyboardButton(text="🪙 Криптовалюта", callback_data=f"pay_crypto_menu:{product_id}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="buy")]
+        [InlineKeyboardButton(text="💳 Оплата картой", callback_data=f"confirm_pay:card:{product_id}:{district}")],
+        [InlineKeyboardButton(text="🪙 Криптовалюта", callback_data=f"pay_crypto_menu:{product_id}:{district}")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"item_info:{product_id}")]
     ])
 
-def get_crypto_methods_menu(product_id):
+def get_crypto_methods_menu(product_id, district):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="BTC (Bitcoin)", callback_data=f"confirm_pay:btc:{product_id}")],
-        [InlineKeyboardButton(text="USDT (TRC20)", callback_data=f"confirm_pay:trc20:{product_id}")],
-        [InlineKeyboardButton(text="USDT (BEP20)", callback_data=f"confirm_pay:bep20:{product_id}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"item_info:{product_id}")]
+        [InlineKeyboardButton(text="BTC (Bitcoin)", callback_data=f"confirm_pay:btc:{product_id}:{district}")],
+        [InlineKeyboardButton(text="USDT (TRC20)", callback_data=f"confirm_pay:trc20:{product_id}:{district}")],
+        [InlineKeyboardButton(text="USDT (BEP20)", callback_data=f"confirm_pay:bep20:{product_id}:{district}")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"set_district:{product_id}:0")] # Возврат к районам (костыль)
     ])
 
 def get_admin_payment_menu():
@@ -104,13 +125,22 @@ def get_admin_products_menu():
     settings = load_settings()
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for p in settings["products"]:
-        crypto_p = p.get("crypto_price", "не указана")
         kb.inline_keyboard.append([
-            InlineKeyboardButton(text=f"✏️ {p['name']} ({p['price']} ₽ / {crypto_p} Крипта)", callback_data=f"admin_edit_prod:{p['id']}")
+            InlineKeyboardButton(text=f"✏️ {p['name']}", callback_data=f"admin_edit_prod:{p['id']}")
         ])
     kb.inline_keyboard.append([InlineKeyboardButton(text="➕ Добавить товар", callback_data="admin_add_prod")])
+    kb.inline_keyboard.append([InlineKeyboardButton(text="📝 Массовое заполнение", callback_data="admin_mass_edit")])
+    kb.inline_keyboard.append([InlineKeyboardButton(text="📍 Управление районами", callback_data="admin_manage_districts")])
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="admin")])
     return kb
+
+def get_admin_mass_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📝 Описание товара", callback_data="mass_desc")],
+        [InlineKeyboardButton(text="💳 Сообщение на экране оплаты", callback_data="mass_pay_desc")],
+        [InlineKeyboardButton(text="🧾 Сообщение в реквизитах", callback_data="mass_crypto_desc")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")]
+    ])
 
 def get_rating_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -143,42 +173,74 @@ async def back(call: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data == "buy")
 async def buy(call: CallbackQuery):
-    settings = load_settings()
-    await call.message.edit_text(f"📍 Локация: {settings['location']}\n\nВыберите товар:", reply_markup=get_products_menu())
+    await call.message.edit_text("Выберите товар:", reply_markup=get_products_menu())
 
 @dp.callback_query(F.data.startswith("item_info:"))
 async def item_info(call: CallbackQuery):
-    product_id = int(call.data.split(":")[1])
+    product_id = call.data.split(":")[1]
     settings = load_settings()
-    found_product = next((p for p in settings["products"] if p["id"] == product_id), None)
+    found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
 
     if not found_product:
         await call.answer("Товар не найден", show_alert=True)
         return
 
-    text = f"📦 **{found_product['name']}**\n\n💰 Цена: **{found_product['price']} ₽**\n\nВыберите способ оплаты:"
-    await call.message.edit_text(text, reply_markup=get_payment_methods_menu(product_id), parse_mode="Markdown")
+    # Если у товара есть описание, показываем его
+    desc = found_product.get("desc", "")
+    desc_text = f"\n\n📝 {desc}" if desc else ""
+
+    text = f"📦 **{found_product['name']}**\n💰 Цена: **{found_product['price']} ₽**{desc_text}\n\nВыберите район:"
+    await call.message.edit_text(text, reply_markup=get_districts_menu(product_id), parse_mode="Markdown")
+
+# Выбор района
+@dp.callback_query(F.data.startswith("set_district:"))
+async def set_district(call: CallbackQuery):
+    parts = call.data.split(":")
+    product_id = parts[1]
+    district_idx = int(parts[2])
+    
+    settings = load_settings()
+    district_name = settings["districts"][district_idx]
+    found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
+    
+    text = (
+        f"📦 **Товар:** {found_product['name']}\n"
+        f"💰 **Цена:** {found_product['price']} ₽\n"
+        f"📍 **Район:** {district_name}\n"
+        f"\nВыберите способ оплаты:"
+    )
+    await call.message.edit_text(text, reply_markup=get_payment_methods_menu(product_id, district_name), parse_mode="Markdown")
 
 @dp.callback_query(F.data.startswith("pay_crypto_menu:"))
 async def pay_crypto_menu(call: CallbackQuery):
-    product_id = call.data.split(":")[1]
-    await call.message.edit_text("Выберите криптовалюту для оплаты:", reply_markup=get_crypto_methods_menu(product_id))
+    parts = call.data.split(":")
+    product_id = parts[1]
+    district = parts[2]
+    await call.message.edit_text("Выберите криптовалюту для оплаты:", reply_markup=get_crypto_methods_menu(product_id, district))
 
 @dp.callback_query(F.data.startswith("confirm_pay:"))
 async def confirm_payment(call: CallbackQuery):
     parts = call.data.split(":")
     method = parts[1]
-    product_id = int(parts[2])
+    product_id = parts[2]
+    district = parts[3]
     
     settings = load_settings()
-    found_product = next((p for p in settings["products"] if p["id"] == product_id), None)
+    found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
     
+    # Показываем пользовательское сообщение, если оно есть
+    custom_msg = found_product.get("pay_desc", "")
+    custom_text = f"\n\n{custom_msg}\n" if custom_msg else ""
+
     text = (
         f"⚠️ **Подтверждение покупки**\n\n"
-        f"Вы действительно хотите приобрести **{found_product['name']}** за **{found_product['price']} ₽**?"
+        f"Вы приобретаете: **{found_product['name']}**\n"
+        f"Район: **{district}**\n"
+        f"Сумма: **{found_product['price']} ₽**{custom_text}\n"
+        f"Продолжить?"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Да, продолжить", callback_data=f"process_pay:{method}:{product_id}")],
+        [InlineKeyboardButton(text="✅ Да, продолжить", callback_data=f"process_pay:{method}:{product_id}:{district}")],
         [InlineKeyboardButton(text="❌ Отмена", callback_data=f"item_info:{product_id}")]
     ])
     await call.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
@@ -187,7 +249,8 @@ async def confirm_payment(call: CallbackQuery):
 async def process_payment(call: CallbackQuery):
     parts = call.data.split(":")
     method = parts[1]
-    product_id = int(parts[2])
+    product_id = parts[2]
+    district = parts[3]
     
     await call.message.edit_text("⏳ **Ожидайте получения реквизитов...**\n\nПроцедура поиска может занять до 1 минуты. Пожалуйста, не закрывайте чат.")
     
@@ -195,9 +258,13 @@ async def process_payment(call: CallbackQuery):
     await asyncio.sleep(delay)
     
     settings = load_settings()
-    found_product = next((p for p in settings["products"] if p["id"] == product_id), None)
+    found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
     order_id = str(uuid.uuid4())
     
+    # Сообщение в реквизитах
+    custom_crypto_msg = found_product.get("crypto_desc", "")
+    custom_text = f"\n\n{custom_crypto_msg}\n" if custom_crypto_msg else ""
+
     details = ""
     if method == "card": 
         details = settings["payment_details"]["card_number"]
@@ -217,9 +284,10 @@ async def process_payment(call: CallbackQuery):
     text = (
         f"🧾 **Заказ:** `{order_id}`\n\n"
         f"📦 **Товар:** {found_product['name']}\n"
-        f"📍 **Локация:** {settings['location']}\n"
-        f"💰 **К оплате:** {amount_str}\n\n"
-        f"💳 **Реквизиты для оплаты:**\n`{details}`\n\n"
+        f"📍 **Локация:** {district}\n"
+        f"💰 **К оплате:** {amount_str}\n"
+        f"{custom_text}\n"
+        f"💳 **Реквизиты:**\n`{details}`\n\n"
         f"⚠️ **Пополните строго ТОЧНУЮ СУММУ (ОДНИМ ПЕРЕВОДОМ!!)**\n\n"
         f"После оплаты нажмите кнопку ниже."
     )
@@ -358,13 +426,256 @@ async def admin_panel(call: CallbackQuery):
         [InlineKeyboardButton(text="📦 Управление товарами", callback_data="admin_manage_prods")],
         [InlineKeyboardButton(text="⭐️ Управление отзывами", callback_data="admin_reviews")],
         [InlineKeyboardButton(text="💳 Реквизиты оплаты", callback_data="admin_payments")],
-        [InlineKeyboardButton(text="📍 Изменить локацию", callback_data="admin_location")],
         [InlineKeyboardButton(text="👋 Приветствие", callback_data="admin_welcome")],
         [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu")]
     ])
     await call.message.edit_text("⚙️ **Админ-панель**\nВыберите действие:", reply_markup=kb, parse_mode="Markdown")
 
-# --- УПРАВЛЕНИЕ ОТЗЫВАМИ ---
+# --- УПРАВЛЕНИЕ РАЙОНАМИ ---
+@dp.callback_query(F.data == "admin_manage_districts")
+async def admin_manage_districts(call: CallbackQuery):
+    settings = load_settings()
+    districts = settings.get("districts", [])
+    text = "📍 **Текущие районы:**\n" + "\n".join([f"• {d}" for d in districts]) if districts else "Районов пока нет."
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Добавить район", callback_data="admin_add_district")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")]
+    ])
+    await call.message.edit_text(text, reply_markup=kb)
+
+@dp.callback_query(F.data == "admin_add_district")
+async def admin_add_district(call: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminStates.waiting_for_new_district)
+    await call.message.edit_text("Введите название нового района (например: Патонг):")
+
+@dp.message(AdminStates.waiting_for_new_district)
+async def save_district(message: Message, state: FSMContext):
+    settings = load_settings()
+    if "districts" not in settings: settings["districts"] = []
+    settings["districts"].append(message.text)
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Район добавлен!", reply_markup=main_menu(ADMIN_ID))
+
+# --- МАССОВОЕ ЗАПОЛНЕНИЕ ---
+@dp.callback_query(F.data == "admin_mass_edit")
+async def admin_mass_edit(call: CallbackQuery):
+    await call.message.edit_text("📝 **Массовое заполнение**\nВыберите, что хотите установить для нескольких товаров сразу:", reply_markup=get_admin_mass_menu())
+
+@dp.callback_query(F.data.startswith("mass_"))
+async def mass_edit_start(call: CallbackQuery, state: FSMContext):
+    field = call.data.replace("mass_", "")
+    await state.update_data(mass_field=field)
+    await state.set_state(AdminStates.waiting_for_mass_assign_text)
+    await call.message.edit_text("Введите текст, который будет применен ко ВСЕМ товарам:")
+
+@dp.message(AdminStates.waiting_for_mass_assign_text)
+async def mass_edit_apply(message: Message, state: FSMContext):
+    data = await state.get_data()
+    field = data.get("mass_field")
+    text = message.text
+    
+    settings = load_settings()
+    for p in settings["products"]:
+        p[field] = text
+    save_settings(settings)
+    
+    await state.clear()
+    await message.answer("✅ Текст применен ко всем товарам!", reply_markup=main_menu(ADMIN_ID))
+
+# --- УПРАВЛЕНИЕ ТОВАРАМИ (ДОБАВЛЕНИЕ И РЕДАКТИРОВАНИЕ) ---
+@dp.callback_query(F.data == "admin_manage_prods")
+async def admin_manage_prods(call: CallbackQuery):
+    await call.message.edit_text("📦 **Управление товарами:**\nНажмите на товар, чтобы изменить его.", reply_markup=get_admin_products_menu())
+
+@dp.callback_query(F.data.startswith("admin_edit_prod:"))
+async def admin_edit_prod(call: CallbackQuery):
+    product_id = int(call.data.split(":")[1])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✏️ Название", callback_data=f"admin_edit_name:{product_id}")],
+        [InlineKeyboardButton(text="💰 Цена (₽)", callback_data=f"admin_edit_price:{product_id}")],
+        [InlineKeyboardButton(text="🪙 Цена (Крипта)", callback_data=f"admin_edit_crypto:{product_id}")],
+        [InlineKeyboardButton(text="📝 Описание", callback_data=f"admin_edit_desc:{product_id}")],
+        [InlineKeyboardButton(text="💳 Сообщение при оплате", callback_data=f"admin_edit_pay_desc:{product_id}")],
+        [InlineKeyboardButton(text="🧾 Сообщение в реквизитах", callback_data=f"admin_edit_crypto_desc:{product_id}")],
+        [InlineKeyboardButton(text="🗑 Удалить товар", callback_data=f"admin_del_prod:{product_id}")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")]
+    ])
+    await call.message.edit_text("Что сделать с товаром?", reply_markup=kb)
+
+# Обработчики изменения полей
+@dp.callback_query(F.data.startswith("admin_edit_name:"))
+async def admin_edit_name(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    await state.update_data(edit_product_id=product_id, edit_field="name")
+    await state.set_state(AdminStates.waiting_for_edit_product_name)
+    await call.message.edit_text("Введите новое название:")
+
+@dp.message(AdminStates.waiting_for_edit_product_name)
+async def save_edit_name(message: Message, state: FSMContext):
+    data = await state.get_data()
+    settings = load_settings()
+    for p in settings["products"]:
+        if p["id"] == data['edit_product_id']: p["name"] = message.text
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Обновлено!", reply_markup=main_menu(ADMIN_ID))
+
+@dp.callback_query(F.data.startswith("admin_edit_price:"))
+async def admin_edit_price(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    await state.update_data(edit_product_id=product_id)
+    await state.set_state(AdminStates.waiting_for_edit_product_price)
+    await call.message.edit_text("Введите новую цену (₽):")
+
+@dp.message(AdminStates.waiting_for_edit_product_price)
+async def save_edit_price(message: Message, state: FSMContext):
+    if not message.text.isdigit():
+        await message.answer("Только цифры!")
+        return
+    data = await state.get_data()
+    settings = load_settings()
+    for p in settings["products"]:
+        if p["id"] == data['edit_product_id']: p["price"] = int(message.text)
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Цена обновлена!", reply_markup=main_menu(ADMIN_ID))
+
+@dp.callback_query(F.data.startswith("admin_edit_crypto:"))
+async def admin_edit_crypto(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    await state.update_data(edit_product_id=product_id)
+    await state.set_state(AdminStates.waiting_for_edit_product_crypto_price)
+    await call.message.edit_text("Введите цену в крипте (например: 0.0005 BTC):")
+
+@dp.message(AdminStates.waiting_for_edit_product_crypto_price)
+async def save_edit_crypto_price(message: Message, state: FSMContext):
+    data = await state.get_data()
+    settings = load_settings()
+    for p in settings["products"]:
+        if p["id"] == data['edit_product_id']: p["crypto_price"] = message.text
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Цена в крипте обновлена!", reply_markup=main_menu(ADMIN_ID))
+
+# Новые обработчики для описаний
+@dp.callback_query(F.data.startswith("admin_edit_desc:"))
+async def admin_edit_desc(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    await state.update_data(edit_product_id=product_id)
+    await state.set_state(AdminStates.waiting_for_edit_product_desc)
+    await call.message.edit_text("Введите описание товара (будет видно при выборе):")
+
+@dp.message(AdminStates.waiting_for_edit_product_desc)
+async def save_edit_desc(message: Message, state: FSMContext):
+    data = await state.get_data()
+    settings = load_settings()
+    for p in settings["products"]:
+        if p["id"] == data['edit_product_id']: p["desc"] = message.text
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Описание обновлено!", reply_markup=main_menu(ADMIN_ID))
+
+@dp.callback_query(F.data.startswith("admin_edit_pay_desc:"))
+async def admin_edit_pay_desc(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    await state.update_data(edit_product_id=product_id)
+    await state.set_state(AdminStates.waiting_for_edit_product_pay_desc)
+    await call.message.edit_text("Введите сообщение для экрана оплаты (появится перед кнопкой 'Подтвердить'):")
+
+@dp.message(AdminStates.waiting_for_edit_product_pay_desc)
+async def save_edit_pay_desc(message: Message, state: FSMContext):
+    data = await state.get_data()
+    settings = load_settings()
+    for p in settings["products"]:
+        if p["id"] == data['edit_product_id']: p["pay_desc"] = message.text
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Сообщение обновлено!", reply_markup=main_menu(ADMIN_ID))
+
+@dp.callback_query(F.data.startswith("admin_edit_crypto_desc:"))
+async def admin_edit_crypto_desc(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    await state.update_data(edit_product_id=product_id)
+    await state.set_state(AdminStates.waiting_for_edit_product_crypto_desc)
+    await call.message.edit_text("Введите сообщение, которое появится в реквизитах (например, инструкция или примечание):")
+
+@dp.message(AdminStates.waiting_for_edit_product_crypto_desc)
+async def save_edit_crypto_desc(message: Message, state: FSMContext):
+    data = await state.get_data()
+    settings = load_settings()
+    for p in settings["products"]:
+        if p["id"] == data['edit_product_id']: p["crypto_desc"] = message.text
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Сообщение в реквизитах обновлено!", reply_markup=main_menu(ADMIN_ID))
+
+@dp.callback_query(F.data.startswith("admin_del_prod:"))
+async def admin_del_prod(call: CallbackQuery):
+    product_id = int(call.data.split(":")[1])
+    settings = load_settings()
+    settings["products"] = [p for p in settings["products"] if p["id"] != product_id]
+    save_settings(settings)
+    await call.answer("Товар удален")
+    await admin_manage_prods(call)
+
+@dp.callback_query(F.data == "admin_add_prod")
+async def admin_add_prod(call: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminStates.waiting_for_new_product_name)
+    await call.message.edit_text("Введите название нового товара:")
+
+@dp.message(AdminStates.waiting_for_new_product_name)
+async def save_new_prod_name(message: Message, state: FSMContext):
+    await state.update_data(new_prod_name=message.text)
+    await state.set_state(AdminStates.waiting_for_new_product_price)
+    await message.answer("Введите цену (₽):")
+
+@dp.message(AdminStates.waiting_for_new_product_price)
+async def save_new_prod_price(message: Message, state: FSMContext):
+    if not message.text.isdigit():
+        await message.answer("Только цифры!")
+        return
+    await state.update_data(new_prod_price=int(message.text))
+    await state.set_state(AdminStates.waiting_for_new_product_crypto_price)
+    await message.answer("Введите цену в крипте (например: 0.0005 BTC):")
+
+@dp.message(AdminStates.waiting_for_new_product_crypto_price)
+async def save_new_prod_crypto_price(message: Message, state: FSMContext):
+    await state.update_data(new_prod_crypto_price=message.text)
+    await state.set_state(AdminStates.waiting_for_new_product_desc)
+    await message.answer("Введите описание товара:")
+
+@dp.message(AdminStates.waiting_for_new_product_desc)
+async def save_new_prod_desc(message: Message, state: FSMContext):
+    await state.update_data(new_prod_desc=message.text)
+    await state.set_state(AdminStates.waiting_for_new_product_pay_desc)
+    await message.answer("Введите сообщение для экрана оплаты:")
+
+@dp.message(AdminStates.waiting_for_new_product_pay_desc)
+async def save_new_prod_pay_desc(message: Message, state: FSMContext):
+    await state.update_data(new_prod_pay_desc=message.text)
+    await state.set_state(AdminStates.waiting_for_new_product_crypto_desc)
+    await message.answer("Введите сообщение, которое появится в реквизитах:")
+
+@dp.message(AdminStates.waiting_for_new_product_crypto_desc)
+async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
+    data = await state.get_data()
+    settings = load_settings()
+    max_id = max([p["id"] for p in settings["products"]], default=0)
+    settings["products"].append({
+        "id": max_id + 1, 
+        "name": data["new_prod_name"], 
+        "price": data["new_prod_price"],
+        "crypto_price": data["new_prod_crypto_price"],
+        "desc": data["new_prod_desc"],
+        "pay_desc": data["new_prod_pay_desc"],
+        "crypto_desc": data["new_prod_crypto_desc"]
+    })
+    save_settings(settings)
+    await state.clear()
+    await message.answer("✅ Товар добавлен!", reply_markup=main_menu(ADMIN_ID))
+
+# --- ОСТАЛЬНЫЕ ФУНКЦИИ АДМИНА (ОТЗЫВЫ, РЕКВИЗИТЫ) ---
 @dp.callback_query(F.data == "admin_reviews")
 async def admin_reviews(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
@@ -374,13 +685,13 @@ async def admin_reviews(call: CallbackQuery):
 async def admin_add_review_start(call: CallbackQuery, state: FSMContext):
     if call.from_user.id != ADMIN_ID: return
     await state.set_state(AdminStates.waiting_for_review_text)
-    await call.message.edit_text("Введите текст отзыва, который нужно добавить:")
+    await call.message.edit_text("Введите текст отзыва:")
 
 @dp.message(AdminStates.waiting_for_review_text)
 async def admin_add_review_text(message: Message, state: FSMContext):
     await state.update_data(review_text=message.text)
     await state.set_state(AdminStates.waiting_for_review_rating)
-    await message.answer("Теперь выберите оценку (от 1 до 5 звезд):", reply_markup=get_rating_menu())
+    await message.answer("Выберите оценку (от 1 до 5 звезд):", reply_markup=get_rating_menu())
 
 @dp.callback_query(F.data.startswith("set_rating:"), AdminStates.waiting_for_review_rating)
 async def admin_add_review_rating(call: CallbackQuery, state: FSMContext):
@@ -390,12 +701,10 @@ async def admin_add_review_rating(call: CallbackQuery, state: FSMContext):
     
     settings = load_settings()
     if "published_reviews" not in settings: settings["published_reviews"] = []
-    
     settings["published_reviews"].append({"text": text, "rating": rating})
     save_settings(settings)
-    
     await state.clear()
-    await call.message.edit_text("✅ Отзыв успешно добавлен!", reply_markup=main_menu(ADMIN_ID))
+    await call.message.edit_text("✅ Отзыв добавлен!", reply_markup=main_menu(ADMIN_ID))
 
 @dp.callback_query(F.data == "admin_clear_reviews")
 async def admin_clear_reviews(call: CallbackQuery):
@@ -405,7 +714,6 @@ async def admin_clear_reviews(call: CallbackQuery):
     save_settings(settings)
     await call.message.edit_text("✅ Все отзывы очищены!", reply_markup=main_menu(ADMIN_ID))
 
-# --- ОСТАЛЬНЫЕ ФУНКЦИИ АДМИНА ---
 @dp.callback_query(F.data == "admin_payments")
 async def admin_payments(call: CallbackQuery):
     await call.message.edit_text("💳 **Выберите реквизиты для изменения:**", reply_markup=get_admin_payment_menu())
@@ -437,133 +745,6 @@ async def save_payment_details(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("✅ Реквизиты обновлены!", reply_markup=main_menu(ADMIN_ID))
 
-@dp.callback_query(F.data == "admin_manage_prods")
-async def admin_manage_prods(call: CallbackQuery):
-    await call.message.edit_text("📦 **Управление товарами:**\nНажмите на товар, чтобы изменить его.", reply_markup=get_admin_products_menu())
-
-@dp.callback_query(F.data.startswith("admin_edit_prod:"))
-async def admin_edit_prod(call: CallbackQuery):
-    product_id = int(call.data.split(":")[1])
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✏️ Изменить название", callback_data=f"admin_edit_name:{product_id}")],
-        [InlineKeyboardButton(text="💰 Изменить цену (₽)", callback_data=f"admin_edit_price:{product_id}")],
-        [InlineKeyboardButton(text="🪙 Изменить цену (Крипта)", callback_data=f"admin_edit_crypto:{product_id}")],
-        [InlineKeyboardButton(text="🗑 Удалить товар", callback_data=f"admin_del_prod:{product_id}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")]
-    ])
-    await call.message.edit_text("Что сделать с товаром?", reply_markup=kb)
-
-@dp.callback_query(F.data.startswith("admin_edit_name:"))
-async def admin_edit_name(call: CallbackQuery, state: FSMContext):
-    product_id = int(call.data.split(":")[1])
-    await state.update_data(edit_product_id=product_id)
-    await state.set_state(AdminStates.waiting_for_edit_product_name)
-    await call.message.edit_text("Введите новое название товара:")
-
-@dp.message(AdminStates.waiting_for_edit_product_name)
-async def save_edit_name(message: Message, state: FSMContext):
-    data = await state.get_data()
-    settings = load_settings()
-    for p in settings["products"]:
-        if p["id"] == data['edit_product_id']: p["name"] = message.text
-    save_settings(settings)
-    await state.clear()
-    await message.answer("✅ Название обновлено!", reply_markup=main_menu(ADMIN_ID))
-
-@dp.callback_query(F.data.startswith("admin_edit_price:"))
-async def admin_edit_price(call: CallbackQuery, state: FSMContext):
-    product_id = int(call.data.split(":")[1])
-    await state.update_data(edit_product_id=product_id)
-    await state.set_state(AdminStates.waiting_for_edit_product_price)
-    await call.message.edit_text("Введите новую цену в рублях (только цифры):")
-
-@dp.message(AdminStates.waiting_for_edit_product_price)
-async def save_edit_price(message: Message, state: FSMContext):
-    if not message.text.isdigit():
-        await message.answer("Введите только цифры.")
-        return
-    data = await state.get_data()
-    settings = load_settings()
-    for p in settings["products"]:
-        if p["id"] == data['edit_product_id']: p["price"] = int(message.text)
-    save_settings(settings)
-    await state.clear()
-    await message.answer("✅ Цена в рублях обновлена!", reply_markup=main_menu(ADMIN_ID))
-
-@dp.callback_query(F.data.startswith("admin_edit_crypto:"))
-async def admin_edit_crypto(call: CallbackQuery, state: FSMContext):
-    product_id = int(call.data.split(":")[1])
-    await state.update_data(edit_product_id=product_id)
-    await state.set_state(AdminStates.waiting_for_edit_product_crypto_price)
-    await call.message.edit_text("Введите новую цену в криптовалюте (например: 0.0005 BTC или 15 USDT):")
-
-@dp.message(AdminStates.waiting_for_edit_product_crypto_price)
-async def save_edit_crypto_price(message: Message, state: FSMContext):
-    data = await state.get_data()
-    settings = load_settings()
-    for p in settings["products"]:
-        if p["id"] == data['edit_product_id']: p["crypto_price"] = message.text
-    save_settings(settings)
-    await state.clear()
-    await message.answer("✅ Цена в крипте обновлена!", reply_markup=main_menu(ADMIN_ID))
-
-@dp.callback_query(F.data.startswith("admin_del_prod:"))
-async def admin_del_prod(call: CallbackQuery):
-    product_id = int(call.data.split(":")[1])
-    settings = load_settings()
-    settings["products"] = [p for p in settings["products"] if p["id"] != product_id]
-    save_settings(settings)
-    await call.answer("Товар удален")
-    await admin_manage_prods(call)
-
-@dp.callback_query(F.data == "admin_add_prod")
-async def admin_add_prod(call: CallbackQuery, state: FSMContext):
-    await state.set_state(AdminStates.waiting_for_new_product_name)
-    await call.message.edit_text("Введите название нового товара:")
-
-@dp.message(AdminStates.waiting_for_new_product_name)
-async def save_new_prod_name(message: Message, state: FSMContext):
-    await state.update_data(new_prod_name=message.text)
-    await state.set_state(AdminStates.waiting_for_new_product_price)
-    await message.answer("Теперь введите цену в рублях (только цифры):")
-
-@dp.message(AdminStates.waiting_for_new_product_price)
-async def save_new_prod_price(message: Message, state: FSMContext):
-    if not message.text.isdigit():
-        await message.answer("Введите только цифры.")
-        return
-    await state.update_data(new_prod_price=int(message.text))
-    await state.set_state(AdminStates.waiting_for_new_product_crypto_price)
-    await message.answer("Теперь введите цену в криптовалюте (например: 0.0005 BTC):")
-
-@dp.message(AdminStates.waiting_for_new_product_crypto_price)
-async def save_new_prod_crypto_price(message: Message, state: FSMContext):
-    data = await state.get_data()
-    settings = load_settings()
-    max_id = max([p["id"] for p in settings["products"]], default=0)
-    settings["products"].append({
-        "id": max_id + 1, 
-        "name": data["new_prod_name"], 
-        "price": data["new_prod_price"],
-        "crypto_price": message.text
-    })
-    save_settings(settings)
-    await state.clear()
-    await message.answer("✅ Товар добавлен!", reply_markup=main_menu(ADMIN_ID))
-
-@dp.callback_query(F.data == "admin_location")
-async def admin_location(call: CallbackQuery, state: FSMContext):
-    await state.set_state(AdminStates.waiting_for_location)
-    await call.message.edit_text("Отправьте новую локацию (например: Пхукет, район Карон):")
-
-@dp.message(AdminStates.waiting_for_location)
-async def save_location(message: Message, state: FSMContext):
-    settings = load_settings()
-    settings["location"] = message.text
-    save_settings(settings)
-    await state.clear()
-    await message.answer("✅ Локация обновлена!", reply_markup=main_menu(ADMIN_ID))
-
 @dp.callback_query(F.data == "admin_welcome")
 async def admin_welcome(call: CallbackQuery, state: FSMContext):
     await state.set_state(AdminStates.waiting_for_welcome)
@@ -588,12 +769,11 @@ async def on_startup(bot: Bot):
         print("WEBHOOK_URL не задан!")
 
 def main():
-    # Проверка наличия settings.json
     if not os.path.exists(SETTINGS_FILE):
         save_settings({
             "welcome_text": "👋 Привет!",
-            "location": "Пхукет",
-            "products": [{"id": 1, "name": "Экскурсия", "price": 1000, "crypto_price": "10 USDT"}],
+            "districts": ["Карон", "Патонг", "Чалонг"],
+            "products": [{"id": 1, "name": "Экскурсия", "price": 1000, "crypto_price": "10 USDT", "desc": "Крутая экскурсия", "pay_desc": "Оплата на экране", "crypto_desc": "Реквизиты и инструкция"}],
             "published_reviews": [],
             "payment_details": {
                 "card_number": "0000 0000 0000 0000",
