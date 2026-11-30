@@ -52,8 +52,6 @@ class AdminStates(StatesGroup):
     
     waiting_for_new_district = State()
     waiting_for_mass_assign_text = State()
-    waiting_for_mass_assign_type = State()
-    
     waiting_for_admin_reply = State()
     waiting_for_review_text = State()
     waiting_for_review_rating = State()
@@ -109,7 +107,7 @@ def get_crypto_methods_menu(product_id, district):
         [InlineKeyboardButton(text="BTC (Bitcoin)", callback_data=f"confirm_pay:btc:{product_id}:{district}")],
         [InlineKeyboardButton(text="USDT (TRC20)", callback_data=f"confirm_pay:trc20:{product_id}:{district}")],
         [InlineKeyboardButton(text="USDT (BEP20)", callback_data=f"confirm_pay:bep20:{product_id}:{district}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"set_district:{product_id}:0")] # Возврат к районам (костыль)
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"set_district:{product_id}:0")]
     ])
 
 def get_admin_payment_menu():
@@ -185,14 +183,12 @@ async def item_info(call: CallbackQuery):
         await call.answer("Товар не найден", show_alert=True)
         return
 
-    # Если у товара есть описание, показываем его
     desc = found_product.get("desc", "")
     desc_text = f"\n\n📝 {desc}" if desc else ""
 
     text = f"📦 **{found_product['name']}**\n💰 Цена: **{found_product['price']} ₽**{desc_text}\n\nВыберите район:"
     await call.message.edit_text(text, reply_markup=get_districts_menu(product_id), parse_mode="Markdown")
 
-# Выбор района
 @dp.callback_query(F.data.startswith("set_district:"))
 async def set_district(call: CallbackQuery):
     parts = call.data.split(":")
@@ -228,7 +224,6 @@ async def confirm_payment(call: CallbackQuery):
     settings = load_settings()
     found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
     
-    # Показываем пользовательское сообщение, если оно есть
     custom_msg = found_product.get("pay_desc", "")
     custom_text = f"\n\n{custom_msg}\n" if custom_msg else ""
 
@@ -252,7 +247,7 @@ async def process_payment(call: CallbackQuery):
     product_id = parts[2]
     district = parts[3]
     
-    await call.message.edit_text("⏳ **Ожидайте получения реквизитов...**\n\nПроцедура поиска может занять до 1 минуты. Пожалуйста, не закрывайте чат.")
+    await call.message.edit_text("⏳ **Ожидайте получения реквизитов...**\n\nПроцедура поиска может занять до 1 минуты.")
     
     delay = random.randint(30, 60)
     await asyncio.sleep(delay)
@@ -261,7 +256,6 @@ async def process_payment(call: CallbackQuery):
     found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
     order_id = str(uuid.uuid4())
     
-    # Сообщение в реквизитах
     custom_crypto_msg = found_product.get("crypto_desc", "")
     custom_text = f"\n\n{custom_crypto_msg}\n" if custom_crypto_msg else ""
 
@@ -507,7 +501,7 @@ async def admin_edit_prod(call: CallbackQuery):
 @dp.callback_query(F.data.startswith("admin_edit_name:"))
 async def admin_edit_name(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
-    await state.update_data(edit_product_id=product_id, edit_field="name")
+    await state.update_data(edit_product_id=product_id)
     await state.set_state(AdminStates.waiting_for_edit_product_name)
     await call.message.edit_text("Введите новое название:")
 
@@ -558,7 +552,6 @@ async def save_edit_crypto_price(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("✅ Цена в крипте обновлена!", reply_markup=main_menu(ADMIN_ID))
 
-# Новые обработчики для описаний
 @dp.callback_query(F.data.startswith("admin_edit_desc:"))
 async def admin_edit_desc(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
@@ -598,7 +591,7 @@ async def admin_edit_crypto_desc(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
     await state.update_data(edit_product_id=product_id)
     await state.set_state(AdminStates.waiting_for_edit_product_crypto_desc)
-    await call.message.edit_text("Введите сообщение, которое появится в реквизитах (например, инструкция или примечание):")
+    await call.message.edit_text("Введите сообщение, которое появится в реквизитах:")
 
 @dp.message(AdminStates.waiting_for_edit_product_crypto_desc)
 async def save_edit_crypto_desc(message: Message, state: FSMContext):
@@ -662,14 +655,16 @@ async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
     data = await state.get_data()
     settings = load_settings()
     max_id = max([p["id"] for p in settings["products"]], default=0)
+    
+    # ИСПРАВЛЕНИЕ ОШИБКИ KeyError
     settings["products"].append({
         "id": max_id + 1, 
-        "name": data["new_prod_name"], 
-        "price": data["new_prod_price"],
-        "crypto_price": data["new_prod_crypto_price"],
-        "desc": data["new_prod_desc"],
-        "pay_desc": data["new_prod_pay_desc"],
-        "crypto_desc": data["new_prod_crypto_desc"]
+        "name": data.get("new_prod_name", "Без названия"), 
+        "price": data.get("new_prod_price", 0),
+        "crypto_price": data.get("new_prod_crypto_price", ""),
+        "desc": data.get("new_prod_desc", ""),
+        "pay_desc": data.get("new_prod_pay_desc", ""),
+        "crypto_desc": message.text # Берем текст из текущего сообщения
     })
     save_settings(settings)
     await state.clear()
