@@ -13,14 +13,39 @@ from aiohttp import web
 from dotenv import load_dotenv
 
 load_dotenv()
-bot = Bot(os.getenv("BOT_TOKEN"))
+
+# --- НАСТРОЙКА БОТОВ ---
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+NOTIFIER_TOKEN = os.getenv("NOTIFIER_TOKEN") # Токен для второго бота
+
+bot = Bot(BOT_TOKEN)
+notifier_bot = Bot(NOTIFIER_TOKEN) if NOTIFIER_TOKEN else None
 dp = Dispatcher()
 
 ADMIN_ID = int(os.getenv("ADMIN_ID", 0)) 
-SETTINGS_FILE = "settings.json"
+
+# --- ВАЖНО: ПУТЬ К ДИСКУ RENDER ---
+# Если вы запускаете локально, раскомментируйте нижнюю строку, а верхнюю закомментируйте
+SETTINGS_FILE = "/var/data/settings.json" 
+# SETTINGS_FILE = "settings.json"
 
 # --- РАБОТА С НАСТРОЙКАМИ (JSON) ---
 def load_settings():
+    # Если папки нет (при локальном запуске), создаем её
+    if not os.path.exists(os.path.dirname(SETTINGS_FILE)):
+        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+        
+    if not os.path.exists(SETTINGS_FILE):
+        return {
+            "welcome_text": "👋 Привет!",
+            "districts": ["Карон", "Патонг", "Чалонг"],
+            "products": [],
+            "published_reviews": [],
+            "total_users": 0,
+            "users": [],
+            "payment_details": {"card_number": "", "crypto_btc": "", "crypto_trc20": "", "crypto_bep20": ""}
+        }
+        
     with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
@@ -79,6 +104,9 @@ def get_products_menu():
         kb.inline_keyboard.append([
             InlineKeyboardButton(text=f"{p['name']} — {p['price']} ₽", callback_data=f"item_info:{p['id']}")
         ])
+    if not settings["products"]:
+        kb.inline_keyboard.append([InlineKeyboardButton(text="Товаров пока нет", callback_data="menu")])
+        
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="menu")])
     return kb
 
@@ -162,6 +190,25 @@ def get_admin_reviews_menu():
 @dp.message(CommandStart())
 async def start(message: Message):
     settings = load_settings()
+    
+    # Статистика и уведомления
+    user_id = message.from_user.id
+    if user_id not in settings.get("users", []):
+        settings.setdefault("users", []).append(user_id)
+        settings["total_users"] = len(settings["users"])
+        save_settings(settings)
+        
+        # Отправка уведомления админу через второго бота
+        if notifier_bot:
+            try:
+                await notifier_bot.send_message(
+                    ADMIN_ID, 
+                    f"👤 **Новый пользователь!**\n\nID: `{user_id}`\nИмя: {message.from_user.first_name}\nВсего пользователей: {settings['total_users']}",
+                    parse_mode="Markdown"
+                )
+            except Exception as e:
+                print(f"Не удалось отправить уведомление: {e}")
+
     await message.answer(settings["welcome_text"], reply_markup=main_menu(message.from_user.id))
 
 @dp.callback_query(F.data == "menu")
@@ -312,7 +359,7 @@ async def profile(call: CallbackQuery):
     text = f"👤 **Ваш профиль**\n\nID: `{user_id}`\n💰 Баланс: **0 ₽**\n📦 Количество покупок: **0**\n"
     await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ В меню", callback_data="menu")]]), parse_mode="Markdown")
 
-# --- ОТЗЫВЫ (ПРОСМОТР) ---
+# --- ОТЗЫВЫ ---
 @dp.callback_query(F.data.startswith("reviews:"))
 async def reviews_handler(call: CallbackQuery):
     settings = load_settings()
@@ -341,7 +388,7 @@ async def reviews_handler(call: CallbackQuery):
     
     await call.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
 
-# --- ПОДДЕРЖКА (ЧАТ) ---
+# --- ПОДДЕРЖКА ---
 @dp.callback_query(F.data == "support")
 async def start_support(call: CallbackQuery, state: FSMContext):
     await state.set_state(UserStates.waiting_for_support_msg)
@@ -477,7 +524,7 @@ async def mass_edit_apply(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("✅ Текст применен ко всем товарам!", reply_markup=main_menu(ADMIN_ID))
 
-# --- УПРАВЛЕНИЕ ТОВАРАМИ (ДОБАВЛЕНИЕ И РЕДАКТИРОВАНИЕ) ---
+# --- УПРАВЛЕНИЕ ТОВАРАМИ ---
 @dp.callback_query(F.data == "admin_manage_prods")
 async def admin_manage_prods(call: CallbackQuery):
     await call.message.edit_text("📦 **Управление товарами:**\nНажмите на товар, чтобы изменить его.", reply_markup=get_admin_products_menu())
@@ -497,7 +544,6 @@ async def admin_edit_prod(call: CallbackQuery):
     ])
     await call.message.edit_text("Что сделать с товаром?", reply_markup=kb)
 
-# Обработчики изменения полей
 @dp.callback_query(F.data.startswith("admin_edit_name:"))
 async def admin_edit_name(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
@@ -557,7 +603,7 @@ async def admin_edit_desc(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
     await state.update_data(edit_product_id=product_id)
     await state.set_state(AdminStates.waiting_for_edit_product_desc)
-    await call.message.edit_text("Введите описание товара (будет видно при выборе):")
+    await call.message.edit_text("Введите описание товара:")
 
 @dp.message(AdminStates.waiting_for_edit_product_desc)
 async def save_edit_desc(message: Message, state: FSMContext):
@@ -574,7 +620,7 @@ async def admin_edit_pay_desc(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
     await state.update_data(edit_product_id=product_id)
     await state.set_state(AdminStates.waiting_for_edit_product_pay_desc)
-    await call.message.edit_text("Введите сообщение для экрана оплаты (появится перед кнопкой 'Подтвердить'):")
+    await call.message.edit_text("Введите сообщение для экрана оплаты:")
 
 @dp.message(AdminStates.waiting_for_edit_product_pay_desc)
 async def save_edit_pay_desc(message: Message, state: FSMContext):
@@ -630,7 +676,7 @@ async def save_new_prod_price(message: Message, state: FSMContext):
         return
     await state.update_data(new_prod_price=int(message.text))
     await state.set_state(AdminStates.waiting_for_new_product_crypto_price)
-    await message.answer("Введите цену в крипте (например: 0.0005 BTC):")
+    await message.answer("Введите цену в крипте:")
 
 @dp.message(AdminStates.waiting_for_new_product_crypto_price)
 async def save_new_prod_crypto_price(message: Message, state: FSMContext):
@@ -656,7 +702,6 @@ async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
     settings = load_settings()
     max_id = max([p["id"] for p in settings["products"]], default=0)
     
-    # ИСПРАВЛЕНИЕ ОШИБКИ KeyError
     settings["products"].append({
         "id": max_id + 1, 
         "name": data.get("new_prod_name", "Без названия"), 
@@ -664,7 +709,7 @@ async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
         "crypto_price": data.get("new_prod_crypto_price", ""),
         "desc": data.get("new_prod_desc", ""),
         "pay_desc": data.get("new_prod_pay_desc", ""),
-        "crypto_desc": message.text # Берем текст из текущего сообщения
+        "crypto_desc": message.text
     })
     save_settings(settings)
     await state.clear()
@@ -764,21 +809,6 @@ async def on_startup(bot: Bot):
         print("WEBHOOK_URL не задан!")
 
 def main():
-    if not os.path.exists(SETTINGS_FILE):
-        save_settings({
-            "welcome_text": "👋 Привет!",
-            "districts": ["Карон", "Патонг", "Чалонг"],
-            "products": [{"id": 1, "name": "Экскурсия", "price": 1000, "crypto_price": "10 USDT", "desc": "Крутая экскурсия", "pay_desc": "Оплата на экране", "crypto_desc": "Реквизиты и инструкция"}],
-            "published_reviews": [],
-            "payment_details": {
-                "card_number": "0000 0000 0000 0000",
-                "sbp_phone": "",
-                "crypto_btc": "1A1zP1...",
-                "crypto_trc20": "TXXX...",
-                "crypto_bep20": "0xXXX..."
-            }
-        })
-
     app = web.Application()
     dp.startup.register(on_startup)
     
