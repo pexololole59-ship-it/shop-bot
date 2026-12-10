@@ -5,7 +5,7 @@ import uuid
 import random
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
@@ -118,7 +118,7 @@ def get_products_in_district_menu(district_name):
     for p in settings["products"]:
         if district_name in p.get("districts", []):
             kb.inline_keyboard.append([
-                InlineKeyboardButton(text=f"{p['name']} — {p['price']} ₽", callback_data=f"item_info:{p['id']}:{district_name}")
+                InlineKeyboardButton(text=f"{p.get('name', 'Без названия')} — {p.get('price', 0)} ₽", callback_data=f"item_info:{p['id']}:{district_name}")
             ])
     
     if not kb.inline_keyboard:
@@ -185,8 +185,9 @@ def get_admin_products_menu():
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for p in settings["products"]:
         district_count = len(p.get("districts", []))
+        name = p.get('name', 'Без названия')
         kb.inline_keyboard.append([
-            InlineKeyboardButton(text=f"✏️ {p['name']} (в {district_count} районах)", callback_data=f"admin_edit_prod:{p['id']}")
+            InlineKeyboardButton(text=f"✏️ {name} (в {district_count} районах)", callback_data=f"admin_edit_prod:{p['id']}")
         ])
     kb.inline_keyboard.append([InlineKeyboardButton(text="➕ Добавить товар", callback_data="admin_add_prod")])
     kb.inline_keyboard.append([InlineKeyboardButton(text="📝 Массовое заполнение", callback_data="admin_mass_edit")])
@@ -247,7 +248,8 @@ async def start(message: Message):
             except Exception as e:
                 print(f"Не удалось отправить уведомление: {e}")
 
-    await message.answer(settings["welcome_text"], reply_markup=main_menu(message.from_user.id))
+    welcome_text = settings.get("welcome_text") or "👋 Привет!"
+    await message.answer(welcome_text, reply_markup=main_menu(message.from_user.id))
 
 @dp.callback_query(F.data == "menu")
 async def back(call: CallbackQuery, state: FSMContext):
@@ -262,8 +264,10 @@ async def buy(call: CallbackQuery):
 async def user_district(call: CallbackQuery):
     idx = int(call.data.split(":")[1])
     settings = load_settings()
-    district_name = settings["districts"][idx]
-    await call.message.edit_text(f"📍 Район: **{district_name}**\nВыберите товар:", reply_markup=get_products_in_district_menu(district_name), parse_mode="Markdown")
+    districts = settings.get("districts", [])
+    if idx < len(districts):
+        district_name = districts[idx]
+        await call.message.edit_text(f"📍 Район: **{district_name}**\nВыберите товар:", reply_markup=get_products_in_district_menu(district_name), parse_mode="Markdown")
 
 @dp.callback_query(F.data.startswith("back_to_products:"))
 async def back_to_products(call: CallbackQuery):
@@ -274,7 +278,7 @@ async def back_to_products(call: CallbackQuery):
 async def item_info(call: CallbackQuery):
     parts = call.data.split(":")
     product_id = parts[1]
-    district = parts[2]
+    district = parts[2] if len(parts) > 2 else ""
     
     settings = load_settings()
     found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
@@ -283,10 +287,12 @@ async def item_info(call: CallbackQuery):
         await call.answer("Товар не найден", show_alert=True)
         return
 
-    desc = found_product.get("desc", "")
+    desc = found_product.get("desc") or ""
     desc_text = f"\n\n📝 {desc}" if desc else ""
+    p_name = found_product.get('name', 'Без названия')
+    p_price = found_product.get('price', 0)
 
-    text = f"📦 **{found_product['name']}**\n💰 Цена: **{found_product['price']} ₽**\n📍 Район: {district}{desc_text}\n\nВыберите способ оплаты:"
+    text = f"📦 **{p_name}**\n💰 Цена: **{p_price} ₽**\n📍 Район: {district}{desc_text}\n\nВыберите способ оплаты:"
     await call.message.edit_text(text, reply_markup=get_payment_methods_menu(product_id, district), parse_mode="Markdown")
 
 @dp.callback_query(F.data.startswith("pay_crypto_menu:"))
@@ -306,14 +312,18 @@ async def confirm_payment(call: CallbackQuery):
     settings = load_settings()
     found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
     
-    custom_msg = found_product.get("pay_desc", "")
+    if not found_product: return
+
+    custom_msg = found_product.get("pay_desc") or ""
     custom_text = f"\n\n{custom_msg}\n" if custom_msg else ""
+    p_name = found_product.get('name', 'Без названия')
+    p_price = found_product.get('price', 0)
 
     text = (
         f"⚠️ **Подтверждение покупки**\n\n"
-        f"Вы приобретаете: **{found_product['name']}**\n"
+        f"Вы приобретаете: **{p_name}**\n"
         f"Район: **{district}**\n"
-        f"Сумма: **{found_product['price']} ₽**{custom_text}\n"
+        f"Сумма: **{p_price} ₽**{custom_text}\n"
         f"Продолжить?"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -336,30 +346,35 @@ async def process_payment(call: CallbackQuery):
     
     settings = load_settings()
     found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
+    if not found_product: return
+
     order_id = str(uuid.uuid4())
     
-    custom_crypto_msg = found_product.get("crypto_desc", "")
+    custom_crypto_msg = found_product.get("crypto_desc") or ""
     custom_text = f"\n\n{custom_crypto_msg}\n" if custom_crypto_msg else ""
+    p_name = found_product.get('name', 'Без названия')
+    p_price = found_product.get('price', 0)
+    c_price = found_product.get('crypto_price', 'Не указана')
 
     details = ""
     if method == "card": 
-        details = settings["payment_details"]["card_number"]
+        details = settings["payment_details"].get("card_number", "")
         adjustment = random.randint(1, 20)
-        final_price = found_product['price'] + adjustment if random.choice([True, False]) else found_product['price'] - adjustment
+        final_price = p_price + adjustment if random.choice([True, False]) else p_price - adjustment
         amount_str = f"{final_price} ₽"
     elif method == "btc": 
-        details = settings["payment_details"]["crypto_btc"]
-        amount_str = f"{found_product.get('crypto_price', 'Не указана')} (в крипте)"
+        details = settings["payment_details"].get("crypto_btc", "")
+        amount_str = f"{c_price} (в крипте)"
     elif method == "trc20": 
-        details = settings["payment_details"]["crypto_trc20"]
-        amount_str = f"{found_product.get('crypto_price', 'Не указана')} (в крипте)"
+        details = settings["payment_details"].get("crypto_trc20", "")
+        amount_str = f"{c_price} (в крипте)"
     elif method == "bep20": 
-        details = settings["payment_details"]["crypto_bep20"]
-        amount_str = f"{found_product.get('crypto_price', 'Не указана')} (в крипте)"
+        details = settings["payment_details"].get("crypto_bep20", "")
+        amount_str = f"{c_price} (в крипте)"
 
     text = (
         f"🧾 **Заказ:** `{order_id}`\n\n"
-        f"📦 **Товар:** {found_product['name']}\n"
+        f"📦 **Товар:** {p_name}\n"
         f"📍 **Локация:** {district}\n"
         f"💰 **К оплате:** {amount_str}\n"
         f"{custom_text}\n"
@@ -412,7 +427,8 @@ async def reviews_handler(call: CallbackQuery):
     text = f"⭐️ **Отзывы наших клиентов**\n*(Страница {page + 1})*\n\n"
     for review in current_reviews:
         stars = "⭐️" * review.get("rating", 5)
-        text += f"👤 **Пользователь**\n{stars}\n{review['text']}\n\n"
+        r_text = review.get("text", "")
+        text += f"👤 **Пользователь**\n{stars}\n{r_text}\n\n"
         
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     nav_buttons = []
@@ -431,6 +447,7 @@ async def start_support(call: CallbackQuery, state: FSMContext):
 
 @dp.message(UserStates.waiting_for_support_msg)
 async def process_support_msg(message: Message, state: FSMContext):
+    if not message.text: return
     await state.clear()
     user_id = message.from_user.id
     
@@ -454,6 +471,7 @@ async def admin_reply_start(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_admin_reply)
 async def admin_reply_send(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     user_id = data.get('reply_user_id')
     await state.clear()
@@ -477,6 +495,7 @@ async def user_reply_start(call: CallbackQuery, state: FSMContext):
 
 @dp.message(UserStates.waiting_for_user_reply)
 async def user_reply_send(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     admin_id = data.get('reply_admin_id')
     await state.clear()
@@ -589,6 +608,7 @@ async def admin_add_district(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_new_district)
 async def save_district(message: Message, state: FSMContext):
+    if not message.text: return
     settings = load_settings()
     if "districts" not in settings: settings["districts"] = []
     settings["districts"].append(message.text)
@@ -610,6 +630,7 @@ async def mass_edit_start(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_mass_assign_text)
 async def mass_edit_apply(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     field = data.get("mass_field")
     text = message.text
@@ -945,7 +966,14 @@ async def save_welcome(message: Message, state: FSMContext):
 
 # === БЛОК ЗАПУСКА ДЛЯ RENDER (WEBHOOK) ===
 
+async def set_commands(bot: Bot):
+    commands = [
+        BotCommand(command="start", description="Главное меню"),
+    ]
+    await bot.set_my_commands(commands)
+
 async def on_startup(bot: Bot):
+    await set_commands(bot)
     webhook_url = os.getenv("WEBHOOK_URL")
     if webhook_url:
         await bot.set_webhook(f"{webhook_url}/webhook")
