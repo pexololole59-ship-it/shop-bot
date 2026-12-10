@@ -76,7 +76,6 @@ class AdminStates(StatesGroup):
     waiting_for_review_text = State()
     waiting_for_review_rating = State()
     
-    # Новые состояния для рассылки
     waiting_for_post_content = State()
     waiting_for_post_confirm = State()
 
@@ -91,7 +90,6 @@ def main_menu(user_id):
         [InlineKeyboardButton(text="👤 Профиль", callback_data="profile"),
          InlineKeyboardButton(text="⭐️ Отзывы", callback_data="reviews:0")],
         [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")],
-        [InlineKeyboardButton(text="🔄 Начать заново (/start)", callback_data="restart_bot")],
     ]
     if user_id == ADMIN_ID:
         kb.append([InlineKeyboardButton(text="⚙️ Админ-панель", callback_data="admin")])
@@ -133,7 +131,7 @@ def get_payment_methods_menu(product_id, district):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💳 Оплата картой", callback_data=f"confirm_pay:card:{product_id}:{district}")],
         [InlineKeyboardButton(text="🪙 Криптовалюта", callback_data=f"pay_crypto_menu:{product_id}:{district}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"back_to_products:{district}")] # ИСПРАВЛЕНО
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"back_to_products:{district}")]
     ])
 
 def get_crypto_methods_menu(product_id, district):
@@ -234,7 +232,6 @@ async def start(message: Message):
     settings = load_settings()
     user_id = message.from_user.id
     
-    # Если пользователя нет в базе, добавляем
     if user_id not in settings.get("users", []):
         settings.setdefault("users", []).append(user_id)
         settings["total_users"] = len(settings["users"])
@@ -251,11 +248,6 @@ async def start(message: Message):
                 print(f"Не удалось отправить уведомление: {e}")
 
     await message.answer(settings["welcome_text"], reply_markup=main_menu(message.from_user.id))
-
-@dp.callback_query(F.data == "restart_bot")
-async def restart_bot(call: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await start(call.message)
 
 @dp.callback_query(F.data == "menu")
 async def back(call: CallbackQuery, state: FSMContext):
@@ -528,7 +520,6 @@ async def admin_broadcast_start(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_post_content)
 async def admin_broadcast_preview(message: Message, state: FSMContext):
-    # Сохраняем ID сообщения и его тип в состояние
     await state.update_data(
         msg_id=message.message_id,
         chat_id=message.chat.id,
@@ -564,7 +555,7 @@ async def admin_broadcast_send(call: CallbackQuery, state: FSMContext):
                 message_id=msg_id
             )
             success += 1
-            await asyncio.sleep(0.05) # Задержка, чтобы не забанил Telegram
+            await asyncio.sleep(0.05)
         except Exception:
             errors += 1
             
@@ -683,7 +674,7 @@ async def admin_toggle_district(call: CallbackQuery):
     await call.message.edit_reply_markup(reply_markup=get_admin_edit_districts_menu(product_id))
     await call.answer("Районы обновлены")
 
-# --- ОСТАЛЬНЫЕ ОБРАБОТЧИКИ ТОВАРОВ ---
+# --- ИСПРАВЛЕННЫЕ ОБРАБОТЧИКИ РЕДАКТИРОВАНИЯ ПОЛЕЙ ---
 @dp.callback_query(F.data.startswith("admin_edit_name:"))
 async def admin_edit_name(call: CallbackQuery, state: FSMContext):
     product_id = int(call.data.split(":")[1])
@@ -693,6 +684,7 @@ async def admin_edit_name(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_edit_product_name)
 async def save_edit_name(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     settings = load_settings()
     for p in settings["products"]:
@@ -710,7 +702,7 @@ async def admin_edit_price(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_edit_product_price)
 async def save_edit_price(message: Message, state: FSMContext):
-    if not message.text.isdigit():
+    if not message.text or not message.text.isdigit():
         await message.answer("Только цифры!")
         return
     data = await state.get_data()
@@ -730,6 +722,7 @@ async def admin_edit_crypto(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_edit_product_crypto_price)
 async def save_edit_crypto_price(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     settings = load_settings()
     for p in settings["products"]:
@@ -747,6 +740,7 @@ async def admin_edit_desc(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_edit_product_desc)
 async def save_edit_desc(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     settings = load_settings()
     for p in settings["products"]:
@@ -764,6 +758,7 @@ async def admin_edit_pay_desc(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_edit_product_pay_desc)
 async def save_edit_pay_desc(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     settings = load_settings()
     for p in settings["products"]:
@@ -781,6 +776,7 @@ async def admin_edit_crypto_desc(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_edit_product_crypto_desc)
 async def save_edit_crypto_desc(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     settings = load_settings()
     for p in settings["products"]:
@@ -805,13 +801,14 @@ async def admin_add_prod(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_new_product_name)
 async def save_new_prod_name(message: Message, state: FSMContext):
+    if not message.text: return
     await state.update_data(new_prod_name=message.text)
     await state.set_state(AdminStates.waiting_for_new_product_price)
     await message.answer("Введите цену (₽):")
 
 @dp.message(AdminStates.waiting_for_new_product_price)
 async def save_new_prod_price(message: Message, state: FSMContext):
-    if not message.text.isdigit():
+    if not message.text or not message.text.isdigit():
         await message.answer("Только цифры!")
         return
     await state.update_data(new_prod_price=int(message.text))
@@ -820,24 +817,28 @@ async def save_new_prod_price(message: Message, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_new_product_crypto_price)
 async def save_new_prod_crypto_price(message: Message, state: FSMContext):
+    if not message.text: return
     await state.update_data(new_prod_crypto_price=message.text)
     await state.set_state(AdminStates.waiting_for_new_product_desc)
     await message.answer("Введите описание товара:")
 
 @dp.message(AdminStates.waiting_for_new_product_desc)
 async def save_new_prod_desc(message: Message, state: FSMContext):
+    if not message.text: return
     await state.update_data(new_prod_desc=message.text)
     await state.set_state(AdminStates.waiting_for_new_product_pay_desc)
     await message.answer("Введите сообщение для экрана оплаты:")
 
 @dp.message(AdminStates.waiting_for_new_product_pay_desc)
 async def save_new_prod_pay_desc(message: Message, state: FSMContext):
+    if not message.text: return
     await state.update_data(new_prod_pay_desc=message.text)
     await state.set_state(AdminStates.waiting_for_new_product_crypto_desc)
     await message.answer("Введите сообщение, которое появится в реквизитах:")
 
 @dp.message(AdminStates.waiting_for_new_product_crypto_desc)
 async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     settings = load_settings()
     max_id = max([p["id"] for p in settings["products"]], default=0)
@@ -870,6 +871,7 @@ async def admin_add_review_start(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_review_text)
 async def admin_add_review_text(message: Message, state: FSMContext):
+    if not message.text: return
     await state.update_data(review_text=message.text)
     await state.set_state(AdminStates.waiting_for_review_rating)
     await message.answer("Выберите оценку (от 1 до 5 звезд):", reply_markup=get_rating_menu())
@@ -916,6 +918,7 @@ async def admin_set_payment(call: CallbackQuery, state: FSMContext):
 @dp.message(AdminStates.waiting_for_trc20)
 @dp.message(AdminStates.waiting_for_bep20)
 async def save_payment_details(message: Message, state: FSMContext):
+    if not message.text: return
     data = await state.get_data()
     field = data.get('payment_field')
     if not field: return 
@@ -933,6 +936,7 @@ async def admin_welcome(call: CallbackQuery, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_welcome)
 async def save_welcome(message: Message, state: FSMContext):
+    if not message.text: return
     settings = load_settings()
     settings["welcome_text"] = message.text
     save_settings(settings)
