@@ -14,10 +14,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# --- НАСТРОЙКА БОТОВ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-NOTIFIER_TOKEN = os.getenv("NOTIFIER_TOKEN") # Токен для второго бота
-
+NOTIFIER_TOKEN = os.getenv("NOTIFIER_TOKEN")
 bot = Bot(BOT_TOKEN)
 notifier_bot = Bot(NOTIFIER_TOKEN) if NOTIFIER_TOKEN else None
 dp = Dispatcher()
@@ -25,13 +23,10 @@ dp = Dispatcher()
 ADMIN_ID = int(os.getenv("ADMIN_ID", 0)) 
 
 # --- ВАЖНО: ПУТЬ К ДИСКУ RENDER ---
-# Если вы запускаете локально, раскомментируйте нижнюю строку, а верхнюю закомментируйте
 SETTINGS_FILE = "/var/data/settings.json" 
-# SETTINGS_FILE = "settings.json"
 
 # --- РАБОТА С НАСТРОЙКАМИ (JSON) ---
 def load_settings():
-    # Если папки нет (при локальном запуске), создаем её
     if not os.path.exists(os.path.dirname(SETTINGS_FILE)):
         os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
         
@@ -67,6 +62,7 @@ class AdminStates(StatesGroup):
     waiting_for_new_product_desc = State()
     waiting_for_new_product_pay_desc = State()
     waiting_for_new_product_crypto_desc = State()
+    waiting_for_new_product_district = State() # Новое состояние для выбора района при добавлении
     
     waiting_for_edit_product_name = State()
     waiting_for_edit_product_price = State()
@@ -97,29 +93,35 @@ def main_menu(user_id):
         kb.append([InlineKeyboardButton(text="⚙️ Админ-панель", callback_data="admin")])
     return InlineKeyboardMarkup(inline_keyboard=kb)
 
-def get_products_menu():
-    settings = load_settings()
-    kb = InlineKeyboardMarkup(inline_keyboard=[])
-    for p in settings["products"]:
-        kb.inline_keyboard.append([
-            InlineKeyboardButton(text=f"{p['name']} — {p['price']} ₽", callback_data=f"item_info:{p['id']}")
-        ])
-    if not settings["products"]:
-        kb.inline_keyboard.append([InlineKeyboardButton(text="Товаров пока нет", callback_data="menu")])
-        
-    kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="menu")])
-    return kb
-
-def get_districts_menu(product_id):
+def get_districts_menu():
     settings = load_settings()
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     row = []
     for i, d in enumerate(settings.get("districts", [])):
-        row.append(InlineKeyboardButton(text=d, callback_data=f"set_district:{product_id}:{i}"))
+        row.append(InlineKeyboardButton(text=d, callback_data=f"user_district:{i}"))
         if len(row) == 2:
             kb.inline_keyboard.append(row)
             row = []
     if row: kb.inline_keyboard.append(row)
+    
+    if not settings.get("districts"):
+        kb.inline_keyboard.append([InlineKeyboardButton(text="Нет доступных районов", callback_data="menu")])
+        
+    kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="menu")])
+    return kb
+
+def get_products_in_district_menu(district_name):
+    settings = load_settings()
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    for p in settings["products"]:
+        if p.get("district") == district_name:
+            kb.inline_keyboard.append([
+                InlineKeyboardButton(text=f"{p['name']} — {p['price']} ₽", callback_data=f"item_info:{p['id']}")
+            ])
+    
+    if not kb.inline_keyboard:
+        kb.inline_keyboard.append([InlineKeyboardButton(text="В этом районе пока нет товаров", callback_data="menu")])
+        
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="buy")])
     return kb
 
@@ -135,7 +137,7 @@ def get_crypto_methods_menu(product_id, district):
         [InlineKeyboardButton(text="BTC (Bitcoin)", callback_data=f"confirm_pay:btc:{product_id}:{district}")],
         [InlineKeyboardButton(text="USDT (TRC20)", callback_data=f"confirm_pay:trc20:{product_id}:{district}")],
         [InlineKeyboardButton(text="USDT (BEP20)", callback_data=f"confirm_pay:bep20:{product_id}:{district}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"set_district:{product_id}:0")]
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"item_info:{product_id}")]
     ])
 
 def get_admin_payment_menu():
@@ -147,12 +149,36 @@ def get_admin_payment_menu():
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin")]
     ])
 
+def get_admin_districts_menu():
+    settings = load_settings()
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    for i, d in enumerate(settings.get("districts", [])):
+        kb.inline_keyboard.append([
+            InlineKeyboardButton(text=f"❌ Удалить {d}", callback_data=f"admin_del_district:{i}")
+        ])
+    kb.inline_keyboard.append([InlineKeyboardButton(text="➕ Добавить район", callback_data="admin_add_district")])
+    kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")])
+    return kb
+
+def get_admin_add_product_districts_menu():
+    settings = load_settings()
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    row = []
+    for i, d in enumerate(settings.get("districts", [])):
+        row.append(InlineKeyboardButton(text=d, callback_data=f"admin_set_prod_district:{d}"))
+        if len(row) == 2:
+            kb.inline_keyboard.append(row)
+            row = []
+    if row: kb.inline_keyboard.append(row)
+    kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_manage_prods")])
+    return kb
+
 def get_admin_products_menu():
     settings = load_settings()
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for p in settings["products"]:
         kb.inline_keyboard.append([
-            InlineKeyboardButton(text=f"✏️ {p['name']}", callback_data=f"admin_edit_prod:{p['id']}")
+            InlineKeyboardButton(text=f"✏️ {p['name']} ({p.get('district', 'без района')})", callback_data=f"admin_edit_prod:{p['id']}")
         ])
     kb.inline_keyboard.append([InlineKeyboardButton(text="➕ Добавить товар", callback_data="admin_add_prod")])
     kb.inline_keyboard.append([InlineKeyboardButton(text="📝 Массовое заполнение", callback_data="admin_mass_edit")])
@@ -190,15 +216,13 @@ def get_admin_reviews_menu():
 @dp.message(CommandStart())
 async def start(message: Message):
     settings = load_settings()
-    
-    # Статистика и уведомления
     user_id = message.from_user.id
+    
     if user_id not in settings.get("users", []):
         settings.setdefault("users", []).append(user_id)
         settings["total_users"] = len(settings["users"])
         save_settings(settings)
         
-        # Отправка уведомления админу через второго бота
         if notifier_bot:
             try:
                 await notifier_bot.send_message(
@@ -218,7 +242,14 @@ async def back(call: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data == "buy")
 async def buy(call: CallbackQuery):
-    await call.message.edit_text("Выберите товар:", reply_markup=get_products_menu())
+    await call.message.edit_text("Выберите район:", reply_markup=get_districts_menu())
+
+@dp.callback_query(F.data.startswith("user_district:"))
+async def user_district(call: CallbackQuery):
+    idx = int(call.data.split(":")[1])
+    settings = load_settings()
+    district_name = settings["districts"][idx]
+    await call.message.edit_text(f"📍 Район: **{district_name}**\nВыберите товар:", reply_markup=get_products_in_district_menu(district_name), parse_mode="Markdown")
 
 @dp.callback_query(F.data.startswith("item_info:"))
 async def item_info(call: CallbackQuery):
@@ -232,27 +263,10 @@ async def item_info(call: CallbackQuery):
 
     desc = found_product.get("desc", "")
     desc_text = f"\n\n📝 {desc}" if desc else ""
+    district = found_product.get("district", "Не указан")
 
-    text = f"📦 **{found_product['name']}**\n💰 Цена: **{found_product['price']} ₽**{desc_text}\n\nВыберите район:"
-    await call.message.edit_text(text, reply_markup=get_districts_menu(product_id), parse_mode="Markdown")
-
-@dp.callback_query(F.data.startswith("set_district:"))
-async def set_district(call: CallbackQuery):
-    parts = call.data.split(":")
-    product_id = parts[1]
-    district_idx = int(parts[2])
-    
-    settings = load_settings()
-    district_name = settings["districts"][district_idx]
-    found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
-    
-    text = (
-        f"📦 **Товар:** {found_product['name']}\n"
-        f"💰 **Цена:** {found_product['price']} ₽\n"
-        f"📍 **Район:** {district_name}\n"
-        f"\nВыберите способ оплаты:"
-    )
-    await call.message.edit_text(text, reply_markup=get_payment_methods_menu(product_id, district_name), parse_mode="Markdown")
+    text = f"📦 **{found_product['name']}**\n💰 Цена: **{found_product['price']} ₽**\n📍 Район: {district}{desc_text}\n\nВыберите способ оплаты:"
+    await call.message.edit_text(text, reply_markup=get_payment_methods_menu(product_id, district), parse_mode="Markdown")
 
 @dp.callback_query(F.data.startswith("pay_crypto_menu:"))
 async def pay_crypto_menu(call: CallbackQuery):
@@ -475,19 +489,28 @@ async def admin_panel(call: CallbackQuery):
 # --- УПРАВЛЕНИЕ РАЙОНАМИ ---
 @dp.callback_query(F.data == "admin_manage_districts")
 async def admin_manage_districts(call: CallbackQuery):
+    await call.message.edit_text("📍 **Управление районами:**\nНажмите ❌ чтобы удалить район.", reply_markup=get_admin_districts_menu())
+
+@dp.callback_query(F.data.startswith("admin_del_district:"))
+async def admin_del_district(call: CallbackQuery):
+    idx = int(call.data.split(":")[1])
     settings = load_settings()
-    districts = settings.get("districts", [])
-    text = "📍 **Текущие районы:**\n" + "\n".join([f"• {d}" for d in districts]) if districts else "Районов пока нет."
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Добавить район", callback_data="admin_add_district")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")]
-    ])
-    await call.message.edit_text(text, reply_markup=kb)
+    if idx < len(settings["districts"]):
+        district_name = settings["districts"].pop(idx)
+        
+        # Скрываем товары этого района (просто убираем привязку, чтобы они не отображались)
+        for p in settings["products"]:
+            if p.get("district") == district_name:
+                p["district"] = "Без района (скрыт)"
+                
+        save_settings(settings)
+        await call.answer(f"Район {district_name} удален")
+    await admin_manage_districts(call)
 
 @dp.callback_query(F.data == "admin_add_district")
 async def admin_add_district(call: CallbackQuery, state: FSMContext):
     await state.set_state(AdminStates.waiting_for_new_district)
-    await call.message.edit_text("Введите название нового района (например: Патонг):")
+    await call.message.edit_text("Введите название нового района:")
 
 @dp.message(AdminStates.waiting_for_new_district)
 async def save_district(message: Message, state: FSMContext):
@@ -698,7 +721,15 @@ async def save_new_prod_pay_desc(message: Message, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_new_product_crypto_desc)
 async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
+    await state.update_data(new_prod_crypto_desc=message.text)
+    await state.set_state(AdminStates.waiting_for_new_product_district)
+    await message.answer("Выберите район для этого товара:", reply_markup=get_admin_add_product_districts_menu())
+
+@dp.callback_query(F.data.startswith("admin_set_prod_district:"))
+async def save_new_prod_district(call: CallbackQuery, state: FSMContext):
+    district_name = call.data.split(":")[1]
     data = await state.get_data()
+    
     settings = load_settings()
     max_id = max([p["id"] for p in settings["products"]], default=0)
     
@@ -709,11 +740,12 @@ async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
         "crypto_price": data.get("new_prod_crypto_price", ""),
         "desc": data.get("new_prod_desc", ""),
         "pay_desc": data.get("new_prod_pay_desc", ""),
-        "crypto_desc": message.text
+        "crypto_desc": data.get("new_prod_crypto_desc", ""),
+        "district": district_name
     })
     save_settings(settings)
     await state.clear()
-    await message.answer("✅ Товар добавлен!", reply_markup=main_menu(ADMIN_ID))
+    await call.message.edit_text(f"✅ Товар добавлен в район {district_name}!", reply_markup=main_menu(ADMIN_ID))
 
 # --- ОСТАЛЬНЫЕ ФУНКЦИИ АДМИНА (ОТЗЫВЫ, РЕКВИЗИТЫ) ---
 @dp.callback_query(F.data == "admin_reviews")
