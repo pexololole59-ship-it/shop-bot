@@ -75,6 +75,10 @@ class AdminStates(StatesGroup):
     waiting_for_admin_reply = State()
     waiting_for_review_text = State()
     waiting_for_review_rating = State()
+    
+    # Новые состояния для рассылки
+    waiting_for_post_content = State()
+    waiting_for_post_confirm = State()
 
 class UserStates(StatesGroup):
     waiting_for_support_msg = State()
@@ -87,6 +91,7 @@ def main_menu(user_id):
         [InlineKeyboardButton(text="👤 Профиль", callback_data="profile"),
          InlineKeyboardButton(text="⭐️ Отзывы", callback_data="reviews:0")],
         [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")],
+        [InlineKeyboardButton(text="🔄 Начать заново (/start)", callback_data="restart_bot")],
     ]
     if user_id == ADMIN_ID:
         kb.append([InlineKeyboardButton(text="⚙️ Админ-панель", callback_data="admin")])
@@ -113,7 +118,6 @@ def get_products_in_district_menu(district_name):
     settings = load_settings()
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for p in settings["products"]:
-        # Проверяем, есть ли этот район в списке районов товара
         if district_name in p.get("districts", []):
             kb.inline_keyboard.append([
                 InlineKeyboardButton(text=f"{p['name']} — {p['price']} ₽", callback_data=f"item_info:{p['id']}:{district_name}")
@@ -129,7 +133,7 @@ def get_payment_methods_menu(product_id, district):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💳 Оплата картой", callback_data=f"confirm_pay:card:{product_id}:{district}")],
         [InlineKeyboardButton(text="🪙 Криптовалюта", callback_data=f"pay_crypto_menu:{product_id}:{district}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"user_district:{district}")]
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"back_to_products:{district}")] # ИСПРАВЛЕНО
     ])
 
 def get_crypto_methods_menu(product_id, district):
@@ -160,7 +164,6 @@ def get_admin_districts_menu():
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_manage_prods")])
     return kb
 
-# --- КЛАВИАТУРА ДЛЯ ВЫБОРА РАЙОНОВ ТОВАРА (С ГАЛОЧКАМИ) ---
 def get_admin_edit_districts_menu(product_id):
     settings = load_settings()
     found_product = next((p for p in settings["products"] if p["id"] == product_id), None)
@@ -171,7 +174,6 @@ def get_admin_edit_districts_menu(product_id):
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     
     for i, d in enumerate(settings.get("districts", [])):
-        # Если район уже выбран, ставим галочку ✅
         prefix = "✅ " if d in product_districts else "⬜ "
         kb.inline_keyboard.append([
             InlineKeyboardButton(text=f"{prefix}{d}", callback_data=f"admin_toggle_district:{product_id}:{d}")
@@ -184,7 +186,6 @@ def get_admin_products_menu():
     settings = load_settings()
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for p in settings["products"]:
-        # Показываем, в скольких районах продается товар
         district_count = len(p.get("districts", []))
         kb.inline_keyboard.append([
             InlineKeyboardButton(text=f"✏️ {p['name']} (в {district_count} районах)", callback_data=f"admin_edit_prod:{p['id']}")
@@ -220,6 +221,12 @@ def get_admin_reviews_menu():
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin")]
     ])
 
+def get_post_confirm_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Отправить всем", callback_data="admin_send_post_confirm")],
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="admin")]
+    ])
+
 # --- ОБРАБОТЧИКИ ПОЛЬЗОВАТЕЛЯ ---
 
 @dp.message(CommandStart())
@@ -227,6 +234,7 @@ async def start(message: Message):
     settings = load_settings()
     user_id = message.from_user.id
     
+    # Если пользователя нет в базе, добавляем
     if user_id not in settings.get("users", []):
         settings.setdefault("users", []).append(user_id)
         settings["total_users"] = len(settings["users"])
@@ -244,6 +252,11 @@ async def start(message: Message):
 
     await message.answer(settings["welcome_text"], reply_markup=main_menu(message.from_user.id))
 
+@dp.callback_query(F.data == "restart_bot")
+async def restart_bot(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await start(call.message)
+
 @dp.callback_query(F.data == "menu")
 async def back(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -260,11 +273,16 @@ async def user_district(call: CallbackQuery):
     district_name = settings["districts"][idx]
     await call.message.edit_text(f"📍 Район: **{district_name}**\nВыберите товар:", reply_markup=get_products_in_district_menu(district_name), parse_mode="Markdown")
 
+@dp.callback_query(F.data.startswith("back_to_products:"))
+async def back_to_products(call: CallbackQuery):
+    district_name = call.data.split(":")[1]
+    await call.message.edit_text(f"📍 Район: **{district_name}**\nВыберите товар:", reply_markup=get_products_in_district_menu(district_name), parse_mode="Markdown")
+
 @dp.callback_query(F.data.startswith("item_info:"))
 async def item_info(call: CallbackQuery):
     parts = call.data.split(":")
     product_id = parts[1]
-    district = parts[2] if len(parts) > 2 else ""
+    district = parts[2]
     
     settings = load_settings()
     found_product = next((p for p in settings["products"] if p["id"] == int(product_id)), None)
@@ -489,6 +507,7 @@ async def admin_panel(call: CallbackQuery):
         await call.answer("У вас нет доступа.", show_alert=True)
         return
     kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="📦 Управление товарами", callback_data="admin_manage_prods")],
         [InlineKeyboardButton(text="⭐️ Управление отзывами", callback_data="admin_reviews")],
         [InlineKeyboardButton(text="💳 Реквизиты оплаты", callback_data="admin_payments")],
@@ -496,6 +515,63 @@ async def admin_panel(call: CallbackQuery):
         [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu")]
     ])
     await call.message.edit_text("⚙️ **Админ-панель**\nВыберите действие:", reply_markup=kb, parse_mode="Markdown")
+
+# --- РАССЫЛКА (ПОСТЫ) ---
+@dp.callback_query(F.data == "admin_broadcast")
+async def admin_broadcast_start(call: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminStates.waiting_for_post_content)
+    await call.message.edit_text(
+        "📢 **Создание поста**\n\nОтправьте мне сообщение (текст, фото или видео), которое нужно разослать всем пользователям.\n\n"
+        "⚠️ *Если хотите добавить подпись к фото, просто отправьте фото с текстом.*",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin")]])
+    )
+
+@dp.message(AdminStates.waiting_for_post_content)
+async def admin_broadcast_preview(message: Message, state: FSMContext):
+    # Сохраняем ID сообщения и его тип в состояние
+    await state.update_data(
+        msg_id=message.message_id,
+        chat_id=message.chat.id,
+        msg_type=message.content_type
+    )
+    await state.set_state(AdminStates.waiting_for_post_confirm)
+    
+    await message.answer(
+        "👀 **Проверьте пост выше.** Всё верно?",
+        reply_markup=get_post_confirm_menu()
+    )
+
+@dp.callback_query(F.data == "admin_send_post_confirm", AdminStates.waiting_for_post_confirm)
+async def admin_broadcast_send(call: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    msg_id = data.get("msg_id")
+    from_chat_id = data.get("chat_id")
+    
+    settings = load_settings()
+    users = settings.get("users", [])
+    
+    await call.message.edit_text(f"🚀 Рассылка запущена для {len(users)} пользователей...")
+    await state.clear()
+    
+    success = 0
+    errors = 0
+    
+    for user_id in users:
+        try:
+            await bot.copy_message(
+                chat_id=user_id,
+                from_chat_id=from_chat_id,
+                message_id=msg_id
+            )
+            success += 1
+            await asyncio.sleep(0.05) # Задержка, чтобы не забанил Telegram
+        except Exception:
+            errors += 1
+            
+    await call.message.answer(
+        f"✅ **Рассылка завершена!**\n\nУспешно: {success}\nОшибок (заблокировали): {errors}",
+        reply_markup=main_menu(ADMIN_ID)
+    )
 
 # --- УПРАВЛЕНИЕ РАЙОНАМИ ---
 @dp.callback_query(F.data == "admin_manage_districts")
@@ -508,12 +584,9 @@ async def admin_del_district(call: CallbackQuery):
     settings = load_settings()
     if idx < len(settings["districts"]):
         district_name = settings["districts"].pop(idx)
-        
-        # Убираем район из всех товаров
         for p in settings["products"]:
             if "districts" in p and district_name in p["districts"]:
                 p["districts"].remove(district_name)
-                
         save_settings(settings)
         await call.answer(f"Район {district_name} удален")
     await admin_manage_districts(call)
@@ -567,7 +640,7 @@ async def admin_manage_prods(call: CallbackQuery):
 async def admin_edit_prod(call: CallbackQuery):
     product_id = int(call.data.split(":")[1])
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📍 Привязать к районам", callback_data=f"admin_edit_districts:{product_id}")], # НОВАЯ КНОПКА
+        [InlineKeyboardButton(text="📍 Привязать к районам", callback_data=f"admin_edit_districts:{product_id}")],
         [InlineKeyboardButton(text="✏️ Название", callback_data=f"admin_edit_name:{product_id}")],
         [InlineKeyboardButton(text="💰 Цена (₽)", callback_data=f"admin_edit_price:{product_id}")],
         [InlineKeyboardButton(text="🪙 Цена (Крипта)", callback_data=f"admin_edit_crypto:{product_id}")],
@@ -607,7 +680,6 @@ async def admin_toggle_district(call: CallbackQuery):
             break
             
     save_settings(settings)
-    # Обновляем меню с галочками
     await call.message.edit_reply_markup(reply_markup=get_admin_edit_districts_menu(product_id))
     await call.answer("Районы обновлены")
 
@@ -778,7 +850,7 @@ async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
         "desc": data.get("new_prod_desc", ""),
         "pay_desc": data.get("new_prod_pay_desc", ""),
         "crypto_desc": message.text,
-        "districts": [] # По умолчанию пустой список районов
+        "districts": []
     })
     save_settings(settings)
     await state.clear()
