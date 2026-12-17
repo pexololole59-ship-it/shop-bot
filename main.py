@@ -211,10 +211,10 @@ async def start(message: Message):
         if notifier_bot:
             try:
                 username = f"@{message.from_user.username}" if message.from_user.username else "скрыт"
+                # УВЕДОМЛЕНИЕ БЕЗ MARKDOWN
                 await notifier_bot.send_message(
                     ADMIN_ID,
-                    f"👤 **Новый пользователь!**\n\nID: `{user_id}`\nЮзернейм: {username}\nИмя: {message.from_user.first_name}\nВсего: {settings['total_users']}",
-                    parse_mode="Markdown"
+                    f"👤 Новый пользователь!\n\nID: {user_id}\nЮзернейм: {username}\nИмя: {message.from_user.first_name}\nВсего: {settings['total_users']}"
                 )
             except Exception as e:
                 print(f"Notifier error: {e}")
@@ -346,10 +346,10 @@ async def check_paid(call: CallbackQuery):
     if notifier_bot:
         try:
             username = f"@{user.username}" if user.username else "скрыт"
+            # УВЕДОМЛЕНИЕ БЕЗ MARKDOWN
             await notifier_bot.send_message(
                 ADMIN_ID,
-                f"💰 **ОПЛАТА!**\n\nПользователь: {username} (ID: `{user.id}`)\nТовар: {p_name}\nСумма: {amount}\nЗаказ: `{order_id[:8]}`",
-                parse_mode="Markdown"
+                f"💰 ОПЛАТА!\n\nПользователь: {username} (ID: {user.id})\nТовар: {p_name}\nСумма: {amount}\nЗаказ: {order_id[:8]}"
             )
         except Exception as e:
             print(f"Notifier error: {e}")
@@ -402,7 +402,7 @@ async def process_support_msg(message: Message, state: FSMContext):
     uid = message.from_user.id
     if ADMIN_ID:
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="✍️ Ответить", callback_data=f"reply_to:{uid}")]])
-        try: await bot.send_message(ADMIN_ID, f"📩 **Сообщение** `{uid}`:\n\n{message.text}", reply_markup=kb, parse_mode="Markdown")
+        try: await bot.send_message(ADMIN_ID, f"📩 Сообщение {uid}:\n\n{message.text}", reply_markup=kb)
         except Exception as e: print(e)
     await message.answer("✅ Отправлено в поддержку.", reply_markup=main_menu(uid))
 
@@ -412,7 +412,7 @@ async def admin_reply_start(call: CallbackQuery, state: FSMContext):
     uid = int(call.data.split(":")[1])
     await state.update_data(reply_user_id=uid)
     await state.set_state(AdminStates.waiting_for_admin_reply)
-    await safe_edit(call, f"Введите ответ для `{uid}`:")
+    await safe_edit(call, f"Введите ответ для {uid}:")
 
 @dp.message(AdminStates.waiting_for_admin_reply)
 async def admin_reply_send(message: Message, state: FSMContext):
@@ -423,7 +423,7 @@ async def admin_reply_send(message: Message, state: FSMContext):
     if uid:
         try:
             kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="✍️ Ответить", callback_data=f"user_reply:{ADMIN_ID}")]])
-            await bot.send_message(uid, f"📩 **Ответ поддержки:**\n\n{message.text}", reply_markup=kb, parse_mode="Markdown")
+            await bot.send_message(uid, f"📩 Ответ поддержки:\n\n{message.text}", reply_markup=kb)
             await message.answer("✅ Отправлено.", reply_markup=main_menu(ADMIN_ID))
         except Exception as e:
             await message.answer(f"❌ Ошибка: {e}")
@@ -444,7 +444,7 @@ async def user_reply_send(message: Message, state: FSMContext):
     if aid:
         try:
             kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="✍️ Ответить", callback_data=f"reply_to:{message.from_user.id}")]])
-            await bot.send_message(aid, f"📩 **Ответ от `{message.from_user.id}`:**\n\n{message.text}", reply_markup=kb, parse_mode="Markdown")
+            await bot.send_message(aid, f"📩 Ответ от {message.from_user.id}:\n\n{message.text}", reply_markup=kb)
             await message.answer("✅ Отправлено.", reply_markup=main_menu(message.from_user.id))
         except Exception as e:
             await message.answer("❌ Не удалось отправить.")
@@ -461,17 +461,17 @@ async def admin_panel(call: CallbackQuery):
         [InlineKeyboardButton(text="👋 Приветствие", callback_data="admin_welcome")],
         [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu")]
     ])
-    await safe_edit(call, "⚙️ **Админ-панель**", kb, parse_mode="Markdown")
+    await safe_edit(call, "⚙️ Админ-панель", kb)
 
 @dp.callback_query(F.data == "admin_manage_prods")
 async def admin_manage_prods(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
-    await safe_edit(call, "📦 **Товары:**", get_admin_products_menu())
+    await safe_edit(call, "📦 Товары:", get_admin_products_menu())
 
 @dp.callback_query(F.data == "admin_manage_locations")
 async def admin_manage_locations(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
-    await safe_edit(call, "🏙 **Города и районы:**", get_admin_locations_menu())
+    await safe_edit(call, "🏙 Города и районы:", get_admin_locations_menu())
 
 @dp.callback_query(F.data == "admin_add_city")
 async def admin_add_city(call: CallbackQuery, state: FSMContext):
@@ -753,7 +753,7 @@ async def admin_payments(call: CallbackQuery):
         [InlineKeyboardButton(text="🪙 BEP20", callback_data="admin_set_bep20")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin")]
     ])
-    await safe_edit(call, "💳 **Реквизиты:**", kb)
+    await safe_edit(call, "💳 Реквизиты:", kb)
 
 @dp.callback_query(F.data.startswith("admin_set_"))
 async def admin_set_payment(call: CallbackQuery, state: FSMContext):
@@ -805,7 +805,7 @@ async def admin_reviews(call: CallbackQuery):
         [InlineKeyboardButton(text="🗑 Очистить", callback_data="admin_clear_reviews")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin")]
     ])
-    await safe_edit(call, "⭐️ **Отзывы:**", kb)
+    await safe_edit(call, "⭐️ Отзывы:", kb)
 
 @dp.callback_query(F.data == "admin_add_review")
 async def admin_add_review(call: CallbackQuery, state: FSMContext):
