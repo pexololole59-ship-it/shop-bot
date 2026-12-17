@@ -29,7 +29,7 @@ SETTINGS_FILE = "/var/data/settings.json"
 PHOTOS_DIR = "/var/data/photos"
 os.makedirs(PHOTOS_DIR, exist_ok=True)
 
-# --- ЗАГРУЗКА/СОХРАНЕНИЕ НАСТРОЕК ---
+# --- НАСТРОЙКИ ---
 def load_settings():
     if not os.path.exists(SETTINGS_FILE):
         return {
@@ -190,7 +190,6 @@ def get_admin_districts_for_product(product_id, city):
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Готово", callback_data=f"admin_edit_prod:{product_id}")])
     return kb
 
-# --- БЕЗОПАСНЫЙ EDIT_TEXT ---
 async def safe_edit(call: CallbackQuery, text: str, reply_markup=None, parse_mode=None):
     try:
         await call.message.edit_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
@@ -300,7 +299,7 @@ async def process_payment(call: CallbackQuery):
     method, pid, city, dist_idx = parts[1], int(parts[2]), parts[3], parts[4]
     await call.answer("Ищем реквизиты...")
     await safe_edit(call, "⏳ **Ожидайте получения реквизитов...**", parse_mode="Markdown")
-    await asyncio.sleep(5)  # для теста; можно вернуть 30-60
+    await asyncio.sleep(5)
     settings = load_settings()
     p = next((x for x in settings["products"] if x["id"] == pid), None)
     if not p: return
@@ -354,7 +353,7 @@ async def check_paid(call: CallbackQuery):
             )
         except Exception as e:
             print(f"Notifier error: {e}")
-    await safe_edit(call, f"⏳ **Заявка `{order_id[:8]}` отправлена!**\n\nАдминистратор проверит поступление средств.",
+    await safe_edit(call, f"⏳ **Заявка `{order_id[:8]}` отправлена!**",
         InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")],
             [InlineKeyboardButton(text="⬅️ В меню", callback_data="menu")]
@@ -450,8 +449,7 @@ async def user_reply_send(message: Message, state: FSMContext):
         except Exception as e:
             await message.answer("❌ Не удалось отправить.")
 
-# ==================== АДМИН ПАНЕЛЬ ====================
-
+# ==================== АДМИН ====================
 @dp.callback_query(F.data == "admin")
 async def admin_panel(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
@@ -592,7 +590,7 @@ async def save_new_prod_crypto_desc(message: Message, state: FSMContext):
     })
     save_settings(settings)
     await state.clear()
-    await message.answer("✅ Товар добавлен! Привяжите его к городу/районам.", reply_markup=main_menu(ADMIN_ID))
+    await message.answer("✅ Товар добавлен!", reply_markup=main_menu(ADMIN_ID))
 
 @dp.callback_query(F.data.startswith("admin_copy_prod:"))
 async def admin_copy_prod(call: CallbackQuery):
@@ -645,7 +643,7 @@ async def admin_change_city(call: CallbackQuery):
         prefix = "✅ " if city == curr_city else "⬜ "
         kb.inline_keyboard.append([InlineKeyboardButton(text=f"{prefix}{city}", callback_data=f"admin_set_city:{pid}:{city}")])
     kb.inline_keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_edit_prod:{pid}")])
-    await safe_edit(call, "Выберите город для товара:", kb)
+    await safe_edit(call, "Выберите город:", kb)
 
 @dp.callback_query(F.data.startswith("admin_set_city:"))
 async def admin_set_city(call: CallbackQuery):
@@ -679,7 +677,6 @@ async def admin_toggle_dist(call: CallbackQuery):
             p["districts"].append(dist_name)
         save_settings(settings)
     await safe_edit(call, f"Город: **{city}**\nВыберите районы:", get_admin_districts_for_product(pid, city), parse_mode="Markdown")
-    await call.answer("Обновлено")
 
 @dp.callback_query(F.data.startswith("admin_edit_photo:"))
 async def admin_edit_photo(call: CallbackQuery, state: FSMContext):
@@ -702,9 +699,6 @@ async def save_edit_photo(message: Message, state: FSMContext):
     save_settings(settings)
     await state.clear()
     await message.answer("✅ Фото обновлено!", reply_markup=main_menu(ADMIN_ID))
-
-# --- ОСТАЛЬНЫЕ РЕДАКТОРЫ (Name, Price, Desc и т.д.) ---
-# Добавьте их по аналогии, они не меняются, но с safe_edit
 
 @dp.callback_query(F.data.startswith("admin_del_prod:"))
 async def admin_del_prod(call: CallbackQuery):
@@ -736,7 +730,7 @@ async def admin_broadcast_preview(message: Message, state: FSMContext):
 async def admin_broadcast_send(call: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     settings = load_settings()
-    await safe_edit(call, f"🚀 Рассылка для {len(settings['users'])} чел...")
+    await safe_edit(call, f"🚀 Рассылка...")
     await state.clear()
     success = errors = 0
     for uid in settings["users"]:
@@ -748,7 +742,7 @@ async def admin_broadcast_send(call: CallbackQuery, state: FSMContext):
             errors += 1
     await call.message.answer(f"✅ Отправлено: {success}\n❌ Ошибок: {errors}", reply_markup=main_menu(ADMIN_ID))
 
-# --- РЕКВИЗИТЫ И ПРИВЕТСТВИЕ ---
+# --- РЕКВИЗИТЫ ---
 @dp.callback_query(F.data == "admin_payments")
 async def admin_payments(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
